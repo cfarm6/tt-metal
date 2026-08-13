@@ -61,7 +61,15 @@ tt::tt_metal::ProgramDescriptor SliceRmStrideProgramFactory::create_descriptor(
     auto alignment = std::max(src_buffer_alignment, dst_buffer_alignment);
 
     uint32_t cb_page_size_aligned = tt::round_up(cb_page_size, alignment);
+    // wayfinder #53: the 4d/nd kernels move rows through a single DFB page
+    // (read input row -> slice in place -> writer consumes); the legacy 2-page
+    // CB is only the DFB's backing allocation. Rows wider than L1/2 (e.g. the
+    // 308224-wide si32 neighborlist candidate tables: 2.46MB vs 1.5MB L1)
+    // overflow with double-buffering; fall back to single-buffering (1 page).
     uint32_t cb_total_size = 2 * cb_page_size_aligned;
+    if (cb_total_size > device->l1_size_per_core()) {
+        cb_total_size = cb_page_size_aligned;
+    }
 
     constexpr uint8_t in_cb = 0;
     desc.cbs.push_back(CBDescriptor{
